@@ -1,0 +1,60 @@
+{
+  "funds": {
+    "016185": {
+      "name": "广发电力ETF联接A",
+      "type": "指数型",
+      "tag": "电力公用事业",
+      "shares": null,
+      "cost": null
+    },
+    "017811": {
+      "name": "东方人工智能主题混合C",
+      "type": "混合型",
+      "tag": "人工智能",
+      "shares": null,
+      "cost": null
+    },
+    "022428": {
+      "name": "天弘中证A500ETF联接A",
+      "type": "指数型",
+      "tag": "宽基指数",
+      "shares": null,
+      "cost": null
+    },
+    "021092": {
+      "name": "广发港股通互联网ETF联接A",
+      "type": "指数型",
+      "tag": "港股互联网",
+      "shares": null,
+      "cost": null
+    },
+    "002611": {
+      "name": "博时黄金ETF联接C",
+      "type": "商品型",
+      "tag": "黄金避险",
+      "shares": null,
+      "cost": null
+    },
+    "377240": {
+      "name": "摩根新兴动力混合A",
+      "type": "混合型",
+      "tag": "新兴产业",
+      "shares": null,
+      "cost": null
+    },
+    "006891": {
+      "name": "华夏养老2050五年FOF-A",
+      "type": "FOF",
+      "tag": "养老FOF",
+      "shares": null,
+      "cost": null
+    },
+    "022432": {
+      "name": "中欧中证A500指数发起A",
+      "type": "指数型",
+      "tag": "宽基指数",
+      "shares": null,
+      "cost": null
+    }
+  }
+}

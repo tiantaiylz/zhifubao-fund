@@ -1,0 +1,1361 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>基金智能分析助手</title>
+
+<script>
+// Minimal inline chart renderer (no CDN needed)
+function drawChart(canvasId, labels, datasets) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.parentElement.clientWidth - 20;
+  const H = 280;
+  canvas.width = W * 2; canvas.height = H * 2;
+  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+  ctx.scale(2, 2);
+  
+  const pad = {top: 20, right: 20, bottom: 40, left: 60};
+  const pw = W - pad.left - pad.right;
+  const ph = H - pad.top - pad.bottom;
+  
+  // Clear
+  ctx.fillStyle = '#0d1117';
+  ctx.fillRect(0, 0, W, H);
+  
+  if (!datasets.length) return;
+  
+  // Find min/max
+  let min = Infinity, max = -Infinity;
+  datasets.forEach(function(ds) {
+    ds.data.forEach(function(v) { if(v != null) { min = Math.min(min, v); max = Math.max(max, v); } });
+  });
+  if (min === max) { min -= 1; max += 1; }
+  const range = max - min;
+  
+  function xPos(i) { return pad.left + (i / (labels.length - 1)) * pw; }
+  function yPos(v) { return pad.top + ph - ((v - min) / range) * ph; }
+  
+  // Grid lines
+  ctx.strokeStyle = '#21262d';
+  ctx.lineWidth = 0.5;
+  for (var i = 0; i <= 4; i++) {
+    var y = pad.top + (i / 4) * ph;
+    ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + pw, y); ctx.stroke();
+    ctx.fillStyle = '#484f58'; ctx.font = '9px sans-serif'; ctx.textAlign = 'right';
+    ctx.fillText((max - (i / 4) * range).toFixed(2), pad.left - 6, y + 4);
+  }
+  
+  // X labels (every Nth)
+  var step = Math.max(1, Math.floor(labels.length / 6));
+  for (var i = 0; i < labels.length; i += step) {
+    var x = xPos(i);
+    ctx.fillStyle = '#484f58'; ctx.font = '9px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(String(labels[i]).slice(5), x, H - pad.bottom + 16);
+  }
+  
+  // Draw datasets
+  var colors = ['#58a6ff', '#d29922', '#f85149'];
+  var widths = [2, 1, 1];
+  datasets.forEach(function(ds, di) {
+    if (!ds.data || !ds.data.length) return;
+    ctx.strokeStyle = ds.borderColor || colors[di] || '#58a6ff';
+    ctx.lineWidth = ds.borderWidth || widths[di] || 1;
+    ctx.beginPath();
+    var started = false;
+    for (var i = 0; i < ds.data.length; i++) {
+      if (ds.data[i] == null) continue;
+      var x = xPos(i), y = yPos(ds.data[i]);
+      if (!started) { ctx.moveTo(x, y); started = true; }
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    
+    // Legend
+    var lx = pad.left + di * 80;
+    ctx.fillStyle = ds.borderColor || colors[di];
+    ctx.fillRect(lx, 4, 10, 10);
+    ctx.fillStyle = '#8b949e'; ctx.font = '10px sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(ds.label || '', lx + 14, 13);
+  });
+}
+
+function destroyChart() {
+  // No-op: canvas is redrawn each time
+}
+</script>
+
+<style>
+
+*{margin:0;padding:0;box-sizing:border-box}
+
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#0d1117;color:#c9d1d9;min-height:100vh}
+
+.app{max-width:1400px;margin:0 auto;padding:20px}
+
+
+
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid #21262d;flex-wrap:wrap;gap:12px}
+
+header h1{font-size:18px;font-weight:600;color:#f0f6fc;white-space:nowrap}
+
+header .actions{display:flex;gap:8px;align-items:center}
+
+.btn{padding:6px 14px;border-radius:6px;font-size:12px;cursor:pointer;border:1px solid #30363d;transition:all .15s;font-family:inherit}
+
+.btn-primary{background:#238636;color:#fff;border-color:#238636}
+
+.btn-primary:hover{background:#2ea043}
+
+.btn-secondary{background:#21262d;color:#c9d1d9}
+
+.btn-secondary:hover{background:#30363d;color:#f0f6fc}
+
+.btn-danger{background:transparent;color:#f85149;border-color:#f8514966}
+
+.btn-danger:hover{background:#3d1a1a;border-color:#f85149}
+
+.btn-sm{padding:3px 8px;font-size:11px}
+
+.search-box{position:relative}
+
+.search-box input{background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:6px 12px;color:#c9d1d9;font-size:12px;width:220px;font-family:inherit}
+
+.search-box input:focus{outline:none;border-color:#58a6ff}
+
+.search-results{display:none;position:absolute;top:100%;left:0;right:0;background:#161b22;border:1px solid #30363d;border-radius:6px;max-height:300px;overflow-y:auto;z-index:100;margin-top:4px}
+
+.search-results.active{display:block}
+
+.search-result-item{padding:8px 12px;font-size:12px;cursor:pointer;border-bottom:1px solid #21262d;display:flex;justify-content:space-between;align-items:center}
+
+.search-result-item:hover{background:#1c2128}
+
+.search-result-item .code{color:#8b949e;font-size:11px}
+
+.search-result-item .add-btn{color:#58a6ff;font-weight:600}
+
+
+
+.status-bar{display:flex;align-items:center;gap:8px;font-size:11px;color:#8b949e}
+
+.status-dot{width:8px;height:8px;border-radius:50%}
+
+.status-dot.live{background:#3fb950}
+
+.status-dot.loading{background:#d29922;animation:pulse 1s infinite}
+
+.status-dot.error{background:#f85149}
+
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.3}}
+
+
+
+.summary-cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
+
+.summary-card{background:#161b22;border:1px solid #21262d;border-radius:8px;padding:14px}
+
+.summary-card .label{font-size:10px;color:#8b949e;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+
+.summary-card .value{font-size:20px;font-weight:600}
+
+
+
+
+
+<div id="marketBanner" style="background:#161b22;border:1px solid #21262d;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:11px">
+  <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px">
+    <span style="font-weight:600;color:#c9d1d9">实时行情</span>
+    <span style="color:#8b949e;font-size:10px" id="marketUpdateTime"></span>
+  </div>
+  <div style="display:flex;gap:14px;flex-wrap:wrap;color:#8b949e" id="marketIndices"></div>
+  </div>
+
+  <div style="flex:1;color:#8b949e" id="marketLabel">Loading...</div>
+
+  <div style="color:#8b949e;font-size:11px" id="marketIndices"></div>
+
+</div>
+
+
+
+.section-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+
+.section-header h2{font-size:14px;font-weight:600;color:#c9d1d9}
+
+
+
+.fund-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px;margin-bottom:20px}
+
+.fund-card{background:#161b22;border:1px solid #21262d;border-radius:8px;padding:16px;cursor:pointer;transition:all .15s}
+
+.fund-card:hover{border-color:#30363d;background:#1a1f28}
+
+.fund-card.selected{border-color:#58a6ff;box-shadow:0 0 0 1px #58a6ff33}
+
+.fund-card .top-row{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px}
+
+.fund-card .name{font-size:13px;font-weight:600;line-height:1.3;flex:1;min-width:0;padding-right:8px}
+
+.fund-card .code-tag{font-size:10px;color:#8b949e}
+
+.fund-card .score-box{display:flex;flex-direction:column;align-items:center;flex-shrink:0}
+
+.fund-card .score-circle{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700}
+
+.score-high{background:#1a3d2e;color:#3fb950}
+
+.score-mid{background:#2d2a12;color:#d29922}
+
+.score-low{background:#3d1a1a;color:#f85149}
+
+.fund-card .advice-line{font-size:11px;color:#8b949e;margin-bottom:8px;line-height:1.5}
+
+.alert-danger{color:#f85149!important}
+
+.alert-warning{color:#d29922!important}
+
+.alert-success{color:#3fb950!important}
+
+.fund-card .meta-row{display:flex;justify-content:space-between;align-items:center}
+
+.fund-card .returns{font-size:11px;display:flex;gap:10px}
+
+.fund-card .nav-info{font-size:10px;color:#484f58}
+
+.ret-up{color:#3fb950}
+
+.ret-down{color:#f85149}
+
+
+
+.detail-panel{display:none;background:#161b22;border:1px solid #21262d;border-radius:8px;padding:20px;margin-bottom:20px}
+
+.detail-panel.active{display:block}
+
+.detail-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+
+.detail-header h3{font-size:15px;font-weight:600}
+
+
+
+.chart-row{display:grid;grid-template-columns:2fr 1fr;gap:16px;margin-bottom:16px}
+
+.chart-box{background:#0d1117;border-radius:6px;padding:4px;height:280px;position:relative}
+
+.chart-box canvas{width:100%!important;height:100%!important}
+
+
+
+.advice-box h4{font-size:12px;color:#8b949e;margin-bottom:8px;text-transform:uppercase;letter-spacing:.5px}
+
+.advice-card{background:#0d1117;border-radius:6px;padding:12px;margin-bottom:8px;border-left:3px solid #30363d}
+
+.advice-card.level-danger{border-left-color:#f85149;background:#1a1010}
+
+.advice-card.level-warning{border-left-color:#d29922;background:#1a1810}
+
+.advice-card.level-success{border-left-color:#3fb950;background:#101a14}
+
+.advice-card.level-info{border-left-color:#58a6ff;background:#10141a}
+
+.advice-card .action-title{font-size:13px;font-weight:600;margin-bottom:4px}
+
+.advice-card .action-desc{font-size:11px;color:#8b949e;line-height:1.5}
+
+
+
+.advice-parts{margin-top:12px}
+
+.advice-part{margin-bottom:10px}
+
+.advice-part .part-title{font-size:11px;color:#8b949e;font-weight:600;margin-bottom:2px}
+
+.advice-part .part-text{font-size:12px;color:#c9d1d9;line-height:1.6}
+
+
+
+.indicators-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+
+.ind-item{font-size:11px;padding:8px;background:#0d1117;border-radius:6px}
+
+.ind-item .ind-label{color:#8b949e;margin-bottom:2px}
+
+.ind-item .ind-value{color:#c9d1d9;font-weight:600}
+
+
+
+.empty-state{text-align:center;padding:40px;color:#8b949e}
+
+.empty-state .big{font-size:32px;margin-bottom:8px}
+
+
+
+.modal-overlay{display:none;position:fixed;inset:0;background:#00000088;z-index:200;align-items:center;justify-content:center}
+
+.modal-overlay.active{display:flex}
+
+.modal-box{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:24px;width:420px;max-width:90vw}
+
+.modal-box h3{font-size:15px;margin-bottom:16px}
+
+.modal-box input{width:100%;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:8px 12px;color:#c9d1d9;font-size:13px;font-family:inherit;margin-bottom:12px}
+
+.modal-box input:focus{outline:none;border-color:#58a6ff}
+
+.modal-results{max-height:250px;overflow-y:auto;margin-bottom:12px}
+
+.modal-result{padding:8px 10px;font-size:12px;cursor:pointer;border-radius:6px;display:flex;justify-content:space-between}
+
+.modal-result:hover{background:#1c2128}
+
+.modal-actions{display:flex;gap:8px;justify-content:flex-end}
+
+
+
+.toast{position:fixed;bottom:20px;right:20px;padding:10px 18px;border-radius:8px;font-size:12px;z-index:300;animation:slideUp .3s;color:#fff}
+
+.toast-ok{background:#238636}
+
+.toast-err{background:#da3633}
+
+@keyframes slideUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+
+
+
+.price-targets{margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+
+.tp-box,.sl-box{background:#0d1117;border-radius:6px;padding:10px}
+
+.tp-box h4{font-size:11px;color:#3fb950;margin-bottom:6px}
+
+.sl-box h4{font-size:11px;color:#f85149;margin-bottom:6px}
+
+.price-row{display:flex;justify-content:space-between;font-size:11px;padding:3px 0;border-bottom:1px solid #21262d}
+
+.price-row:last-child{border-bottom:none}
+
+.price-row .p-label{color:#8b949e}
+
+.price-row .p-price{font-weight:600}
+
+.signal-dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:middle}
+
+.signal-green{background:#3fb950;box-shadow:0 0 6px #3fb95066}
+
+.signal-yellow{background:#d29922;box-shadow:0 0 6px #d2992266}
+
+.signal-red{background:#f85149;box-shadow:0 0 6px #f8514966}
+
+.global-tabs{display:flex;gap:0;margin-bottom:0;border-bottom:1px solid #21262d}
+
+.global-tab{padding:8px 16px;font-size:12px;cursor:pointer;border:none;background:transparent;color:#8b949e;font-family:inherit;border-bottom:2px solid transparent;transition:all .15s}
+
+.global-tab:hover{color:#c9d1d9}
+
+.global-tab.active{color:#58a6ff;border-bottom-color:#58a6ff}
+
+.global-panel{display:none;background:#161b22;border:1px solid #21262d;border-top:none;border-radius:0 0 8px 8px;padding:16px;margin-bottom:14px}
+
+.global-panel.active{display:block}
+
+.val-row{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+
+.val-label{font-size:12px;min-width:80px;color:#c9d1d9}
+
+.val-bar{flex:1;height:20px;background:#0d1117;border-radius:10px;position:relative;overflow:hidden}
+
+.val-fill{height:100%;border-radius:10px;transition:width .5s}
+
+.val-fill.cold{background:linear-gradient(90deg,#3fb950,#d29922)}
+
+.val-fill.hot{background:linear-gradient(90deg,#d29922,#f85149)}
+
+.val-marker{position:absolute;top:-2px;width:3px;height:24px;background:#f0f6fc;border-radius:2px}
+
+.val-value{font-size:11px;min-width:100px;color:#8b949e}
+
+.data-table{width:100%;font-size:11px;border-collapse:collapse}
+
+.data-table th{text-align:left;color:#8b949e;padding:6px 8px;border-bottom:1px solid #21262d;font-weight:600}
+
+.data-table td{padding:6px 8px;border-bottom:1px solid #21262d}
+
+.data-table tr:hover{background:#1c2128}
+
+.fee-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px}
+
+.fee-card{background:#0d1117;border-radius:6px;padding:10px}
+
+.fee-card .fee-name{font-size:12px;font-weight:600;margin-bottom:4px}
+
+.fee-card .fee-row{display:flex;justify-content:space-between;font-size:11px;padding:2px 0;color:#8b949e}
+
+.fee-card .fee-row .val{color:#c9d1d9;font-weight:600}
+
+.mgr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+
+.mgr-card{background:#0d1117;border-radius:6px;padding:12px}
+
+.mgr-card .mgr-name{font-size:13px;font-weight:600;margin-bottom:2px}
+
+.mgr-card .mgr-fund{font-size:11px;color:#58a6ff;margin-bottom:4px}
+
+.mgr-card .mgr-detail{font-size:11px;color:#8b949e;line-height:1.5}
+
+.news-item{background:#0d1117;border-radius:6px;padding:8px 10px;margin-bottom:6px}
+
+.news-item .news-title{font-size:12px;margin-bottom:2px}
+
+.news-item .news-sentiment{font-size:10px;color:#8b949e}
+
+.news-bull{color:#3fb950}
+
+.news-bear{color:#f85149}
+
+
+
+@media(max-width:768px){
+
+  .summary-cards{grid-template-columns:repeat(2,1fr)}
+
+  .chart-row{grid-template-columns:1fr}
+
+  .indicators-grid{grid-template-columns:repeat(2,1fr)}
+
+  .fund-grid{grid-template-columns:1fr}
+
+}
+
+</style>
+
+</head>
+
+<body>
+
+<div class="app">
+
+<header>
+
+  <div style="display:flex;align-items:center;gap:12px">
+
+    <h1>基金智能分析助手</h1>
+
+    <div class="status-bar">
+
+      <span class="status-dot" id="statusDot"></span>
+
+      <span id="statusText">就绪</span>
+
+    </div>
+
+  </div>
+
+  <div class="actions">
+
+    <button class="btn btn-primary" onclick="openAddModal()">+ 添加基金</button>
+
+    <button class="btn btn-secondary" onclick="loadAll()">刷新数据</button>
+
+  </div>
+
+</header>
+
+
+
+<div class="summary-cards">
+
+  <div class="summary-card"><div class="label">持仓数量</div><div class="value" id="sCount">-</div></div>
+
+  <div class="summary-card"><div class="label">平均评分</div><div class="value" id="sAvg">-</div></div>
+
+  <div class="summary-card"><div class="label">⚠ 关注</div><div class="value" id="sWarn" style="color:#d29922">-</div></div>
+
+  <div class="summary-card"><div class="label">🔴 危险</div><div class="value" id="sDanger" style="color:#f85149">-</div></div>
+
+</div>
+
+
+
+<div class="section-header"><h2>我的基金</h2></div>
+<div class="fund-grid" id="fundGrid"><div class="empty-state"><div class="big">加载中...</div></div></div>
+
+
+
+<div class="detail-panel" id="detailPanel">
+
+  <div class="detail-header">
+
+    <h3 id="detailTitle">基金详情</h3>
+
+    <button class="btn btn-sm btn-danger" id="btnRemove" onclick="removeCurrentFund()">取消</button>
+
+  </div>
+
+  <div class="chart-row">
+
+    <div class="chart-box"><canvas id="navChart"></canvas></div>
+
+    <div class="advice-box" id="adviceActions"></div>
+
+  </div>
+
+  <div class="advice-parts" id="adviceParts"></div>
+
+  <div class="indicators-grid" id="indicatorsGrid"></div>
+
+  <div class="price-targets" id="priceTargets"></div>
+
+  <div id="sellAlerts" style="display:none"></div>
+
+  <div id="fundSentiment" style="display:none;margin:8px 0;padding:8px 10px;background:#0d1117;border-radius:6px">
+    <h4 style="font-size:12px;color:#8b949e;margin:0 0 6px">板块情绪</h4>
+    <div id="fundSentimentContent"></div>
+  </div>
+
+  <div id="profitTargetsExtras" style="display:none"></div>
+
+  <div id="detailedAdvice" style="display:none"></div>
+
+  <div id="detailExtras"></div>
+
+</div>
+
+</div>
+
+
+
+<div class="section-header" style="margin-top:8px"><h2>全局分析</h2></div>
+
+<div class="global-tabs">
+
+  <button class="global-tab active" onclick="switchGlobalTab('valuation')">市场估值</button>
+
+  <button class="global-tab" onclick="switchGlobalTab('overlap')">持仓重叠</button>
+
+  <button class="global-tab" onclick="switchGlobalTab('fees')">费率对比</button>
+
+  <button class="global-tab" onclick="switchGlobalTab('managers')">基金经理</button>
+
+  <button class="global-tab" onclick="switchGlobalTab('news')">市场资讯</button>
+
+</div>
+
+<div class="global-panel active" id="panel-valuation"><div class="empty-state">加载中...</div></div>
+
+<div class="global-panel" id="panel-overlap"><div class="empty-state">加载中...</div></div>
+
+<div class="global-panel" id="panel-fees"><div class="empty-state">加载中...</div></div>
+
+<div class="global-panel" id="panel-managers"><div class="empty-state">加载中...</div></div>
+
+<div class="global-panel" id="panel-news"><div class="empty-state">加载中...</div></div>
+
+
+
+<!-- Add Fund Modal -->
+
+<div class="modal-overlay" id="addModal">
+
+  <div class="modal-box">
+    <h3>添加基金到持仓</h3>
+
+    <input type="text" placeholder="输入基金名称或代码搜索..." id="searchInput" oninput="doSearch()" autofocus>
+
+    <div class="modal-results" id="modalResults"></div>
+
+    <div class="modal-actions">
+
+      <button class="btn btn-secondary" onclick="closeAddModal()">取消</button>
+
+    </div>
+
+  </div>
+
+</div>
+
+
+
+<script>
+
+const API = "http://127.0.0.1:5000/api";
+
+let chartInstance = null;
+
+let currentCode = null;
+
+let allData = {};
+
+
+
+function scoreClass(s){if(s>=70)return'score-high';if(s>=45)return'score-mid';return'score-low'}
+
+function fm(n,d=2){return n==null||isNaN(n)?'-':Number(n).toFixed(d)}
+
+function fp(n){if(n==null||isNaN(n))return'-';const v=Number(n);return(v>=0?'+':'')+v.toFixed(2)+'%'}
+
+function sc(n){return n>=70?'#3fb950':n>=45?'#d29922':'#f85149'}
+
+let globalTabLoaded={};
+
+
+
+function setStatus(s,t){const d=document.getElementById("statusDot");d.className="status-dot "+s;document.getElementById("statusText").textContent=t}
+
+
+
+function toast(msg,ok){const t=document.createElement("div");t.className="toast "+(ok?"toast-ok":"toast-err");t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),2500)}
+
+
+
+// ---- Search Modal ----
+
+function openAddModal(){
+
+  document.getElementById("addModal").classList.add("active");
+
+  document.getElementById("searchInput").value="";
+
+  document.getElementById("searchInput").focus();
+
+  document.getElementById("modalResults").innerHTML="";
+
+}
+
+function closeAddModal(){document.getElementById("addModal").classList.remove("active")}
+
+let searchTimer=null;
+
+function doSearch(){
+
+  clearTimeout(searchTimer);
+
+  searchTimer=setTimeout(async()=>{
+
+    const q=document.getElementById("searchInput").value.trim();
+
+    if(q.length<1){document.getElementById("modalResults").innerHTML="";return}
+
+    const r=await fetch(API+"/search?q="+encodeURIComponent(q));
+
+    const data=await r.json();
+
+    let h="";
+
+    data.forEach(f=>{
+
+      h+=`<div class="modal-result" onclick="addFund('${f["取消取消"]}','${f["取消取消"]}','${f["取消取消"]||""}')">
+
+        <span>${f["取消取消"]} <span style="color:#8b949e;font-size:10px">${f["取消取消"]}</span></span>
+
+        <span style="color:#58a6ff;font-weight:600">+ 添加</span>
+
+      </div>`;
+
+    });
+
+    if(!data.length)h=`<div style="padding:12px;color:#8b949e;font-size:12px">未找到匹配基金，换个关键词试试</div>`;
+
+    document.getElementById("modalResults").innerHTML=h;
+
+  },300);
+
+}
+
+
+
+async function addFund(code,name,type){
+
+  const r=await fetch(API+"/portfolio/add",{
+
+    method:"POST",headers:{"Content-Type":"application/json"},
+
+    body:JSON.stringify({code,name,type,tag:""})
+
+  });
+
+  const d=await r.json();
+
+  toast(d.msg,d.ok);
+
+  closeAddModal();
+
+  if(d.ok)loadAll();
+
+}
+
+
+
+async function removeCurrentFund(){
+
+  if(!currentCode)return;
+
+  if(!confirm("基金智能分析助手取消取消"))return;
+
+  const r=await fetch(API+"/portfolio/remove",{
+
+    method:"POST",headers:{"Content-Type":"application/json"},
+
+    body:JSON.stringify({code:currentCode})
+
+  });
+
+  const d=await r.json();
+
+  toast(d.msg,d.ok);
+
+  if(d.ok){
+
+    document.getElementById("detailPanel").classList.remove("active");
+
+    currentCode=null;
+
+    loadAll();
+
+  }
+
+}
+
+
+
+// ---- Main Load ----
+
+async function loadMarketData(){
+
+  try{
+
+    const r=await fetch(API+"/market");
+
+    const d=await r.json();
+
+    if(Array.isArray(d) && d.length > 0){
+
+    document.getElementById("marketScore").textContent=s.score||"--";
+
+    document.getElementById("marketScore").style.color=s.score>=70?"#3fb950":s.score>=50?"#d29922":"#f85149";
+
+    document.getElementById("marketLabel").textContent=s.label||"";
+
+    const idx=s.indices||[];
+
+    document.getElementById("marketIndices").textContent=idx.slice(0,6).map(i=>i.name+" "+(i.change_pct>=0?"+" : "")+i.change_pct.toFixed(1)+"%").join(" | ");
+
+  }catch(e){}
+
+}
+
+async function loadValuationData(){
+
+  try{
+
+    const r=await fetch(API+"/valuation");
+
+    const d=await r.json();
+
+    window._valuation=d;
+
+  }catch(e){}
+
+}
+
+async function loadRankingForDetail(code){
+
+  try{
+
+    const r=await fetch(API+"/ranking/"+code);
+
+    return await r.json();
+
+  }catch(e){return null}
+
+}
+
+async function loadBacktestForDetail(code){
+
+  try{
+
+    const [dca,stress]=await Promise.all([
+
+      fetch(API+"/backtest/dca/"+code+"?amount=1000&years=3"),
+
+      fetch(API+"/backtest/stress/"+code+"?drop=-30")
+
+    ]);
+
+    return {
+
+      dca:dca.ok?await dca.json():null,
+
+      stress:stress.ok?await stress.json():null
+
+    };
+
+  }catch(e){return null}
+
+}
+
+
+
+async function switchGlobalTab(name){
+
+  document.querySelectorAll(".global-tab").forEach(t=>t.classList.remove("active"));
+
+  document.querySelectorAll(".global-panel").forEach(p=>p.classList.remove("active"));
+
+  event.target.classList.add("active");
+
+  document.getElementById("panel-"+name).classList.add("active");
+
+  if(!globalTabLoaded[name])loadGlobalPanel(name);
+
+}
+
+async function loadGlobalPanel(name){
+
+  globalTabLoaded[name]=true;
+
+  const p=document.getElementById("panel-"+name);
+
+  try{
+
+    if(name==="valuation")await loadValuationPanel(p);
+
+    else if(name==="overlap")await loadOverlapPanel(p);
+
+    else if(name==="fees")await loadFeesPanel(p);
+
+    else if(name==="managers")await loadManagersPanel(p);
+
+    else if(name==="news")await loadNewsPanel(p);
+
+  }catch(e){p.innerHTML='<div class="empty-state">加载失败: '+e.message+'</div>'}
+
+}
+
+async function loadValuationPanel(p){
+
+  const r=await fetch(API+"/valuation");const d=await r.json();
+
+  let h='<div style="font-size:13px;font-weight:600;margin-bottom:10px;color:#c9d1d9">主要指数估值温度计</div>';
+
+  h+='<div style="font-size:10px;color:#8b949e;margin-bottom:10px;line-height:1.5">分位越低 = 当前PE比历史上更多时候便宜 = 投资性价比更高<br>低于30%: 便宜区间(绿色) | 30-70%: 合理区间(黄色) | 高于70%: 偏贵区间(红色)</div>';
+
+  const idx=d.indices||{};
+
+  for(const[name,info]of Object.entries(idx)){
+
+    const pct=info.percentile||50;const pe=info.latest_pe||'-';
+
+    const temp=info.temperature||'适中';const isHot=pct>70;
+
+    h+=`<div class="val-row"><div class="val-label">${name}</div><div class="val-bar"><div class="val-fill ${isHot?'hot':'cold'}" style="width:${pct}%"></div><div class="val-marker" style="left:${pct}%"></div></div><div class="val-value">PE ${pe} | ${pct}%分位 <span style="color:${pct<30?'#3fb950':pct>70?'#f85149':'#d29922'}">${temp}</span></div></div>`;
+
+  }
+
+  p.innerHTML=h||'<div class="empty-state">暂无估值数据</div>';
+
+}
+
+async function loadOverlapPanel(p){
+
+  const r=await fetch(API+"/holdings/overlap");const d=await r.json();
+
+  let h='<div style="font-size:13px;font-weight:600;margin-bottom:10px;color:#c9d1d9">持仓重叠分析</div>';
+
+  if(d.overlap_warning)h+=`<div style="font-size:11px;color:#d29922;margin-bottom:10px;padding:8px;background:#1a1810;border-radius:6px">${d.advice||'检测到持仓重叠'}</div>`;
+
+  h+=`<div style="font-size:11px;color:#8b949e;margin-bottom:10px">重叠比例: ${((d.overlap_ratio||0)*100).toFixed(0)}% | 已分析: ${d.funds_analyzed||0}只基金</div>`;
+
+  const ov=d.overlaps||[];
+
+  if(ov.length){h+='<table class="data-table"><tr><th>股票</th><th>持有基金</th><th>重叠度</th></tr>';
+
+    ov.forEach(o=>{const funds=o.funds||[];h+=`<tr><td>${o.stock||'-'}</td><td>${funds.map(f=>f.name||f.code).join(', ')}</td><td>${funds.length}只基金持有</td></tr>`});
+
+    h+='</table>';}else h+='<div class="empty-state">暂无重叠数据</div>';
+
+  p.innerHTML=h;
+
+}
+
+async function loadFeesPanel(p){
+
+  const r=await fetch(API+"/fee/compare");const d=await r.json();
+
+  let h='<div style="font-size:13px;font-weight:600;margin-bottom:6px;color:#c9d1d9">费率对比</div>'; h+='<div style="font-size:10px;color:#8b949e;margin-bottom:10px;line-height:1.5">费率是基金投资的隐形杀手！每年差0.5%看似不多，但10年复利下来差距巨大。管理费+托管费从基金净值中每日扣除，你看到的净值已经是扣费后的。</div>';
+
+  h+=`<div style="font-size:11px;color:#8b949e;margin-bottom:10px">平均年费率: ${d.avg_annual_cost_pct||'-'}% | ${d.advice||''}</div>`;
+
+  const funds=d.funds||{};h+='<div class="fee-grid">';
+
+  for(const[code,f]of Object.entries(funds)){const fee=f;
+
+    h+=`<div class="fee-card"><div class="fee-name">${f.name||code}</div><div class="fee-row"><span>管理费</span><span class="val">${fee.est_mgmt_rate_pct||'-'}%/年</span></div><div class="fee-row"><span>托管费</span><span class="val">${fee.est_custody_rate_pct||'-'}%/年</span></div><div class="fee-row"><span>年化成本</span><span class="val" style="color:${(fee.cost_pct_annual||0)>2?'#f85149':'#3fb950'}">${fee.cost_pct_annual||'-'}%</span></div><div class="fee-row"><span>1万元/年</span><span class="val">${fee.annual_cost_10k||'-'}元</span></div></div>`;
+
+  }h+='</div>';p.innerHTML=h;
+
+}
+
+async function loadManagersPanel(p){
+
+  const r=await fetch(API+"/manager/profiles");const d=await r.json();
+
+  let h='<div style="font-size:13px;font-weight:600;margin-bottom:6px;color:#c9d1d9">基金经理概况</div>'; h+='<div style="font-size:10px;color:#8b949e;margin-bottom:10px;line-height:1.5">基金经理是基金的操盘手，其经验、历史业绩和稳定性直接影响基金表现。关注经理是否频繁更换，老将比新人更值得信赖。</div>';
+
+  h+=`<div style="font-size:11px;color:#8b949e;margin-bottom:10px">共${d.total_unique_managers||0}位基金经理 | ${d.advice||''}</div>`;
+
+  const profiles=d.profiles||{};h+='<div class="mgr-grid">';
+
+  for(const[code,p]of Object.entries(profiles)){
+
+    h+=`<div class="mgr-card"><div class="mgr-name">${p.manager_name||'未知'}</div><div class="mgr-fund">${p.fund_name||code}</div><div class="mgr-detail">类型: ${p.fund_type||'-'} | ${p.latest_size||'-'}</div><div class="mgr-detail">公司: ${p.company||'-'} | 成立: ${p.establish_date||'-'}</div></div>`;
+
+  }h+='</div>';p.innerHTML=h;
+
+}
+
+async function loadNewsPanel(p){
+
+  const r=await fetch(API+"/news");const d=await r.json();
+
+  let h='<div style="font-size:13px;font-weight:600;margin-bottom:10px;color:#c9d1d9">市场资讯情绪</div>';
+
+  h+=`<div style="font-size:12px;margin-bottom:8px;display:flex;gap:12px;flex-wrap:wrap"><span>综合评分: <b style="color:${d.overall_score>=60?'#3fb950':d.overall_score>=40?'#d29922':'#f85149'}">${d.overall_score}分</b></span><span>倾向: <b>${d.overall_label||'-'}</b></span><span class="news-bull">看好 ${d.bullish_pct||0}%</span><span class="news-bear">看空 ${d.bearish_pct||0}%</span></div>`;
+
+  const headlines=d.top_headlines||[];
+
+  if(headlines.length){headlines.forEach(n=>{
+
+    const s=n.sentiment||'neutral';const sc=s==='bullish'?'news-bull':s==='bearish'?'news-bear':''; const labelMap={'bullish':'看多','slightly bullish':'偏多','neutral':'中性','slightly bearish':'偏空','bearish':'看空'};
+
+    h+=`<div class="news-item"><div class="news-title ${sc}">${n.title||n.text||'-'}</div><div class="news-sentiment">${s} | ${n.source||''}</div></div>`});
+
+  }else h+='<div class="empty-state">暂无资讯数据</div>';
+
+  const kr=await fetch(API+"/news/keywords");const kw=await kr.json();
+
+  if(kw.length){h+='<div style="margin-top:10px;font-size:11px;color:#8b949e">热门关键词: ';kw.forEach(k=>{h+=`<span style="background:#21262d;padding:2px 8px;border-radius:10px;margin:0 2px">${k}</span>`});h+='</div>';}
+
+  p.innerHTML=h;
+
+}
+
+function resetGlobalTabs(){globalTabLoaded={};}
+
+
+
+async function loadAll(){
+  setStatus("loading","加载中...");
+  try{
+    const[analyzeRes]=await Promise.all([fetch(API+"/analyze")]);
+    allData=await analyzeRes.json();
+    renderFunds(allData);
+    renderSummary(allData);
+    setStatus("live","在线");
+    loadMarketData();
+    if(!globalTabLoaded["valuation"])loadGlobalPanel("valuation");
+  }catch(e){
+    console.log("loadAll error:", e.message);
+    setStatus("error","连接失败");
+    document.getElementById("fundGrid").innerHTML='<div class="empty-state"><div class="big">连接失败</div><p>请确认后端服务已启动</p></div>';
+  }
+}
+
+function renderFunds(data){
+
+  const grid=document.getElementById("fundGrid");
+
+  const funds=Object.entries(data);
+
+  if(!funds.length){grid.innerHTML='<div class="empty-state"><div class="big">暂无基金</div><p style="font-size:13px">点击"添加基金"开始</p></div>';return}
+
+  
+
+  funds.sort((a,b)=>b[1].score-a[1].score);
+
+  let h="";
+
+  funds.forEach(([code,f])=>{
+
+    const sc=f.score||0;
+
+    const adv=f.advice||{};
+    
+
+    const alertClass=adv.alert_level==="danger"?"alert-danger":adv.alert_level==="warning"?"alert-warning":"";
+
+    const oneliner=adv.oneliner||"";
+  // Signal light
+  const sl=adv.signal_light||"green";
+  const sigEl=document.getElementById("detailSignal");
+  if(sigEl)sigEl.className="signal-dot signal-"+sl;
+  
+  // Oneliner alert bar
+  const alertLvl=adv.alert_level||"normal";
+  const olEl=document.getElementById("detailOneliner");
+  if(olEl){
+    olEl.textContent=oneliner;
+    olEl.style.borderLeftColor=alertLvl==="danger"?"#f85149":alertLvl==="warning"?"#d29922":alertLvl==="normal"?"#30363d":"#3fb950";
+  }
+
+    const ret5=f.returns?.ret_5d;
+
+    const ret20=f.returns?.ret_20d;
+
+    h+=`<div class="fund-card" onclick="showDetail('${code}')" id="card-${code}">
+
+      <div class="top-row">
+
+        <div>
+
+          <div class="name">${f.name||code}</div>
+
+          <div class="code-tag">${code} ${f.tag?'<span style="color:#58a6ff">'+f.tag+'</span>':''}</div>
+
+        </div>
+
+        <div class="score-box">
+
+          <div class="score-circle ${scoreClass(sc)}">${Math.round(sc)}</div>
+
+          <span style="font-size:9px;color:#8b949e;margin-top:2px">评分</span>
+
+        </div>
+
+      </div>
+
+      <div class="advice-line ${alertClass}">${oneliner}</div>
+
+      <div class="meta-row">
+
+        <div class="returns">
+
+          <span class="${(ret5||0)>=0?'ret-up':'ret-down'}">5? ${fp(ret5)}</span>
+
+          <span class="${(ret20||0)>=0?'ret-up':'ret-down'}">20? ${fp(ret20)}</span>
+
+        </div>
+
+        <div class="nav-info">净值 ${fm(f.nav,4)}</div>
+
+      </div>
+
+    </div>`;
+
+  });
+
+  grid.innerHTML=h;
+
+}
+
+
+
+function renderSummary(data){
+
+  const funds=Object.values(data);
+
+  const cnt=funds.length;
+
+  if(!cnt)return;
+
+  const scores=funds.map(f=>f.score||0);
+
+  const avg=scores.reduce((a,b)=>a+b,0)/cnt;
+
+  const warns=funds.filter(f=>(f.advice?.alert_level)==="warning").length;
+
+  const dangers=funds.filter(f=>(f.advice?.alert_level)==="danger").length;
+
+  document.getElementById("sCount").textContent=cnt;
+
+  document.getElementById("sAvg").textContent=Math.round(avg);
+
+  document.getElementById("sWarn").textContent=warns;
+
+  document.getElementById("sDanger").textContent=dangers;
+
+}
+
+
+
+// ---- Detail Panel ----
+
+async function showDetail(code){
+  currentCode=code;
+  document.querySelectorAll(".fund-card").forEach(c=>c.classList.remove("selected"));
+  const card=document.getElementById("card-"+code);
+  if(card)card.classList.add("selected");
+  
+  const panel=document.getElementById("detailPanel");
+  panel.classList.add("active");
+  panel.scrollIntoView({behavior:"smooth",block:"nearest"});
+  
+  let f=allData[code];
+  if(!f){
+    const r=await fetch(API+"/analyze/"+code);
+    f=await r.json();
+  }
+  
+  document.getElementById("detailTitle").textContent=f.name||code;
+  const adv=f.advice||{};
+  
+  // Signal light
+  const signalLight=adv.signal_light||"green";
+  const sigEl=document.getElementById("detailSignal");
+  if(sigEl)sigEl.className="signal-dot signal-"+signalLight;
+  
+  // Oneliner
+  const oneliner=adv.oneliner||"";
+  const alertLvl=adv.alert_level||"normal";
+  const olEl=document.getElementById("detailOneliner");
+  if(olEl){
+    olEl.textContent=oneliner;
+    olEl.style.borderLeftColor=alertLvl==="danger"?"#f85149":alertLvl==="warning"?"#d29922":alertLvl==="normal"?"#30363d":"#3fb950";
+  }
+  
+  // Advice actions
+  let ah="<h4>操作建议</h4>";
+  (adv.actions||[]).forEach(a=>{
+    ah+=`<div class="advice-card level-${a.level||'info'}"><div class="action-title">${a.title||''}</div><div class="action-desc">${a.desc||''}</div></div>`;
+  });
+  document.getElementById("adviceActions").innerHTML=ah;
+  
+  // Advice parts (non-target)
+  let ph="";
+  (adv.parts||[]).filter(p=>!p.targets).forEach(p=>{
+    ph+=`<div class="advice-part"><div class="part-title">${p.title}</div><div class="part-text">${p.text}</div></div>`;
+  });
+  document.getElementById("adviceParts").innerHTML=ph;
+  
+  // Price targets
+  const ptEl=document.getElementById("priceTargets");
+  const ptParts=(adv.parts||[]).filter(p=>p.targets);
+  let ptHtml="";
+  ptParts.forEach(p=>{
+    const t=p.targets||{};
+    const tp=t.take_profit||[];const sl2=t.stop_loss||[];
+    ptHtml+='<div class="tp-box"><h4>止盈目标</h4>';
+    tp.forEach(x=>{ptHtml+=`<div class="price-row"><span class="p-label">${x.label}</span><span class="p-price" style="color:#3fb950">${x.price} (${x.pct})</span></div>`});
+    ptHtml+='</div><div class="sl-box"><h4>止损参考</h4>';
+    sl2.forEach(x=>{ptHtml+=`<div class="price-row"><span class="p-label">${x.label}</span><span class="p-price" style="color:#f85149">${x.price} (${x.pct})</span></div>`});
+    ptHtml+='</div>';
+  });
+  ptEl.innerHTML=ptHtml;
+  ptEl.style.display=ptHtml?"grid":"none";
+  
+  // Indicators grid
+  const ind=f.indicators||{};
+  const ret=f.returns||{};
+  document.getElementById("indicatorsGrid").innerHTML=`
+    <div class="ind-item"><div class="ind-label">最新净值</div><div class="ind-value">${fm(f.nav,4)}</div></div>
+    <div class="ind-item"><div class="ind-label">综合评分</div><div class="ind-value" style="color:${sc(f.score)}">${Math.round(f.score)}分</div></div>
+    <div class="ind-item"><div class="ind-label">RSI(14)</div><div class="ind-value">${fm(ind.rsi,1)}</div></div>
+    <div class="ind-item"><div class="ind-label">MACD信号</div><div class="ind-value">${ind.macd_signal||'-'}</div></div>
+    <div class="ind-item"><div class="ind-label">MA5/MA20</div><div class="ind-value">${fm(ind.ma5,3)}/${fm(ind.ma20,3)}</div></div>
+    <div class="ind-item"><div class="ind-label">布林位置</div><div class="ind-value">${fm(ind.bb_position,1)}%</div></div>
+    <div class="ind-item"><div class="ind-label">最大回撤</div><div class="ind-value" style="color:#f85149">${fm(ret.max_drawdown,1)}%</div></div>
+    <div class="ind-item"><div class="ind-label">5/20/60日</div><div class="ind-value">${fp(ret.ret_5d)}/${fp(ret.ret_20d)}/${fp(ret.ret_60d)}</div></div>
+  `;
+
+  // ---- Sell Alerts (from new advice engine) ----
+  const sellAlert = f.sell_alert || {};
+  const sellAlerts = sellAlert.alerts || [];
+  if (sellAlerts.length > 0) {
+    let saHtml = '<h4 style="font-size:12px;color:#8b949e;margin:10px 0 6px">卖出提醒</h4>';
+    sellAlerts.forEach(a => {
+      const colors = {danger: "#f85149", warning: "#d29922", info: "#58a6ff", safe: "#3fb950"};
+      const c = colors[a.type] || "#8b949e";
+      saHtml += `<div style="background:#0d1117;border-left:3px solid ${c};padding:6px 10px;margin:4px 0;border-radius:4px;font-size:11px">
+        <b style="color:${c}">${a.icon||""} ${a.title}</b>
+        <div style="color:#8b949e;margin-top:2px">${a.desc}</div>
+        <div style="color:#484f58;font-size:10px;margin-top:2px">${a.trigger||""}</div>
+      </div>`;
+    });
+    document.getElementById("sellAlerts").innerHTML = saHtml;
+    document.getElementById("sellAlerts").style.display = "block";
+
+  // ---- Fund Sentiment ----
+  const fundSent = f.fund_sentiment || {};
+  if (fundSent.score) {
+    const sc = fundSent.score >= 60 ? "#3fb950" : fundSent.score >= 45 ? "#d29922" : "#f85149";
+    let fsHtml = '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:4px">';
+    fsHtml += '<span>板块评分: <b style="color:' + sc + '">' + (fundSent.score||50) + '分</b></span>';
+    fsHtml += '<span style="color:#3fb950">看好 ' + (fundSent.bullish_pct||0) + '%</span>';
+    fsHtml += '<span style="color:#f85149">看空 ' + (fundSent.bearish_pct||0) + '%</span>';
+    fsHtml += '<span style="color:#8b949e;font-size:10px">' + (fundSent.label||'') + '</span>';
+    fsHtml += '</div>';
+    const hls = fundSent.headlines || [];
+    hls.forEach(function(h) {
+      const hc = h.sentiment.includes("bullish") ? "#3fb950" : h.sentiment.includes("bearish") ? "#f85149" : "#8b949e";
+      fsHtml += '<div style="font-size:10px;padding:2px 0;border-left:2px solid ' + hc + ';padding-left:6px;margin:2px 0">' + h.title + '</div>';
+    });
+    document.getElementById("fundSentimentContent").innerHTML = fsHtml;
+    document.getElementById("fundSentiment").style.display = "block";
+  }
+  }
+
+  // ---- Profit Targets (from new advice engine) ----
+  const profitTarget = f.profit_target || {};
+  if (profitTarget.profit_targets || profitTarget.loss_targets) {
+    let ptHtml = "";
+    if (profitTarget.summary) {
+      ptHtml += `<div style="color:#8b949e;font-size:11px;margin-bottom:6px">${profitTarget.summary}</div>`;
+    }
+    ptHtml += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">';
+    
+    // Profit targets
+    ptHtml += '<div><h4 style="font-size:11px;color:#3fb950;margin:0 0 4px">止盈目标</h4>';
+    (profitTarget.profit_targets||[]).forEach(t => {
+      ptHtml += `<div style="background:#0d1117;padding:4px 8px;margin:2px 0;border-radius:3px;font-size:11px;display:flex;justify-content:space-between">
+        <span>${t.label}</span>
+        <span style="color:#3fb950;font-weight:600">${t.price} (${t.pct})</span>
+      </div>`;
+    });
+    ptHtml += '</div>';
+    
+    // Stop loss targets
+    ptHtml += '<div><h4 style="font-size:11px;color:#f85149;margin:0 0 4px">止损参考</h4>';
+    (profitTarget.loss_targets||[]).forEach(t => {
+      ptHtml += `<div style="background:#0d1117;padding:4px 8px;margin:2px 0;border-radius:3px;font-size:11px;display:flex;justify-content:space-between">
+        <span>${t.label}</span>
+        <span style="color:#f85149;font-weight:600">${t.price} (${t.pct})</span>
+      </div>`;
+    });
+    ptHtml += '</div></div>';
+    
+    if (profitTarget.rule_of_thumb) {
+      ptHtml += `<div style="margin-top:8px;padding:6px 10px;background:#161b22;border-radius:4px;font-size:11px;color:#d29922;text-align:center">
+        <b>投资铁律:</b> ${profitTarget.rule_of_thumb}
+      </div>`;
+    }
+    
+    document.getElementById("profitTargetsExtras").innerHTML = ptHtml;
+    document.getElementById("profitTargetsExtras").style.display = "block";
+  }
+
+  // ---- Detailed Advice Sections (for beginners) ----
+  const detailedAdvice = f.detailed_advice || {};
+  const sections = detailedAdvice.sections || [];
+  if (sections.length > 0) {
+    let daHtml = "";
+    sections.forEach(s => {
+      daHtml += `<div style="margin:6px 0">
+        <h4 style="font-size:12px;color:#58a6ff;margin:0 0 4px">${s.title}</h4>`;
+      (s.items||[]).forEach(item => {
+        daHtml += `<div style="font-size:11px;color:#c9d1d9;padding:3px 0;padding-left:6px;border-left:2px solid #30363d;margin:2px 0">${item}</div>`;
+      });
+      daHtml += '</div>';
+    });
+    if (detailedAdvice.verdict) {
+      daHtml += `<div style="margin-top:8px;padding:6px 10px;background:#161b22;border-radius:4px;font-size:11px;text-align:center;color:#c9d1d9">
+        <b>综合判断:</b> ${detailedAdvice.verdict} (评分: ${detailedAdvice.score||"-"}分)
+      </div>`;
+    }
+    document.getElementById("detailedAdvice").innerHTML = daHtml;
+    document.getElementById("detailedAdvice").style.display = "block";
+  }
+
+  // Chart
+  const navRes=await fetch(API+"/nav/"+code+"?days=180");
+  const navData=await navRes.json();
+  const labels=navData.map(d=>d.date);
+  const navs=navData.map(d=>d.nav);
+  const ma5=calcMA(navs,5);const ma20=calcMA(navs,20);
+  destroyChart();
+  drawChart("navChart", labels, [
+    {label:"净值", data:navs, borderColor:"#58a6ff", borderWidth:2},
+    {label:"MA5", data:ma5, borderColor:"#d29922", borderWidth:1},
+    {label:"MA20", data:ma20, borderColor:"#f85149", borderWidth:1}
+  ]);
+  
+  // Load async extras
+  loadDetailExtras(code);
+  
+  // Scroll to detail
+  panel.scrollIntoView({behavior:"smooth",block:"nearest"});
+}
+
+async function loadDetailExtras(code){
+
+  const el=document.getElementById("detailExtras");
+
+  el.innerHTML='<div style="padding:10px;color:#8b949e;font-size:11px">加载更多数据...</div>';
+
+  let h="";
+
+  try{
+
+    const[rankRes,btRes]=await Promise.all([
+
+      fetch(API+"/ranking/"+code),
+
+      fetch(API+"/backtest/dca/"+code+"?amount=1000&years=3")
+
+    ]);
+
+    const rank=rankRes.ok?await rankRes.json():null;
+
+    const dca=btRes.ok?await btRes.json():null;
+
+    if(rank){
+
+      h+='<h4 style="font-size:12px;color:#8b949e;margin:10px 0 6px">同类排名</h4><div style="font-size:11px;display:flex;flex-wrap:wrap;gap:6px">';
+
+      for(const[period,info]of Object.entries(rank).slice(0,6)){
+
+        h+=`<span style="background:#0d1117;padding:4px 8px;border-radius:4px">${period}: <b>${info.percentile}%分位</b> <span style="color:${info.percentile<=20?'#3fb950':info.percentile<=40?'#d29922':'#8b949e'}">${info.rating}</span></span>`;
+
+      }h+='</div>';
+
+    }
+
+    if(dca){
+
+      h+='<h4 style="font-size:12px;color:#8b949e;margin:10px 0 6px">定投回测 (3年/月投1000元)</h4>';
+
+      h+=`<div style="font-size:11px;background:#0d1117;padding:8px;border-radius:6px">投入 <b>${dca.total_invested?.toLocaleString()}元</b> &rarr; 现值 <b>${dca.current_value?.toLocaleString()}元</b> `;
+
+      h+=`(<span style="color:${dca.total_return_pct>=0?'#3fb950':'#f85149'};font-weight:600">${dca.total_return_pct>=0?'+':''}${dca.total_return_pct}%</span>)`;
+
+      h+=` | 均价 ${dca.avg_cost_per_share} | 当前净值 ${dca.latest_nav}</div>`;
+
+    }
+
+  }catch(e){h+='<div style="color:#8b949e;font-size:11px">部分数据加载失败</div>'}
+
+  el.innerHTML=h||'';
+
+}
+
+
+
+function calcMA(data,w){return data.map((_,i,arr)=>{if(i<w-1)return null;const s=arr.slice(i-w+1,i+1);return s.reduce((a,b)=>a+b,0)/w})}
+
+
+
+// Keyboard shortcut
+
+document.addEventListener("keydown",e=>{
+
+  if(e.key==="Escape")closeAddModal();
+
+  if(e.ctrlKey&&e.key==="k"){e.preventDefault();openAddModal()}
+
+});
+
+
+
+loadAll();
+
+</script>
+
+</body>
+
+</html>

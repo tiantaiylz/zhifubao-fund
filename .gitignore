@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+cache/*.json
+*.exe
+*.zip
+*.txt
+.env
+bore_output.txt
+lt_output.txt
+lt_error.txt
+serveo_err.txt
+serveo_out.txt
+fix_*.py
+polish_*.py
+add_*.py
+screenshot_now.py
