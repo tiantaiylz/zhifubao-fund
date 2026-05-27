@@ -954,13 +954,25 @@ function resetGlobalTabs(){globalTabLoaded={};}
 async function loadAll(){
   setStatus("loading","加载中...");
   try{
+    await fetch(API+"/refresh",{method:"POST"});
     const[analyzeRes]=await Promise.all([fetch(API+"/analyze")]);
     allData=await analyzeRes.json();
     renderFunds(allData);
     renderSummary(allData);
     setStatus("live","在线");
     loadMarketData();
-    if(!globalTabLoaded["valuation"])loadGlobalPanel("valuation");
+    // Reset all global tabs so they reload fresh data
+    for(var k in globalTabLoaded){ globalTabLoaded[k]=false; }
+    // Reload currently active tab
+    var activeTab=document.querySelector(".global-tab.active");
+    if(activeTab){
+      var tabName=activeTab.textContent;
+      var tabMap={'市场估值':'valuation','持仓重叠':'overlap','费率对比':'fees','基金经理':'managers','市场资讯':'news'};
+      var key=tabMap[tabName]||'valuation';
+      loadGlobalPanel(key);
+    }
+    // Hide detail panel
+    document.getElementById("detailPanel").style.display="none";
   }catch(e){
     console.log("loadAll error:", e.message);
     setStatus("error","连接失败");

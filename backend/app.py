@@ -160,6 +160,20 @@ def api_search():
 def api_health():
     return jsonify({"status": "ok"})
 
+@app.route("/api/refresh", methods=["POST"])
+def api_refresh():
+    """Clear all caches to force fresh data fetch"""
+    import glob as _glob
+    cache_dir = os.path.join(os.path.dirname(__file__), "cache")
+    count = 0
+    for f in _glob.glob(os.path.join(cache_dir, "*.json")):
+        try:
+            os.remove(f)
+            count += 1
+        except:
+            pass
+    return jsonify({"ok": True, "cleared": count})
+
 # ---- 市场行情 ----
 @app.route("/api/market")
 def api_market():
