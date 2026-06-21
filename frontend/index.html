@@ -170,22 +170,6 @@ header .actions{display:flex;gap:8px;align-items:center}
 
 
 
-<div id="marketBanner" style="background:#161b22;border:1px solid #21262d;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:11px">
-  <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px">
-    <span style="font-weight:600;color:#c9d1d9">实时行情</span>
-    <span style="color:#8b949e;font-size:10px" id="marketUpdateTime"></span>
-  </div>
-  <div style="display:flex;gap:14px;flex-wrap:wrap;color:#8b949e" id="marketIndices"></div>
-  </div>
-
-  <div style="flex:1;color:#8b949e" id="marketLabel">Loading...</div>
-
-  <div style="color:#8b949e;font-size:11px" id="marketIndices"></div>
-
-</div>
-
-
-
 .section-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
 
 .section-header h2{font-size:14px;font-weight:600;color:#c9d1d9}
@@ -536,15 +520,15 @@ header .actions{display:flex;gap:8px;align-items:center}
 
 <div class="global-tabs">
 
-  <button class="global-tab active" onclick="switchGlobalTab('valuation')">市场估值</button>
+  <button class="global-tab active" onclick="switchGlobalTab('valuation',event)">市场估值</button>
 
-  <button class="global-tab" onclick="switchGlobalTab('overlap')">持仓重叠</button>
+  <button class="global-tab" onclick="switchGlobalTab('overlap',event)">持仓重叠</button>
 
-  <button class="global-tab" onclick="switchGlobalTab('fees')">费率对比</button>
+  <button class="global-tab" onclick="switchGlobalTab('fees',event)">费率对比</button>
 
-  <button class="global-tab" onclick="switchGlobalTab('managers')">基金经理</button>
+  <button class="global-tab" onclick="switchGlobalTab('managers',event)">基金经理</button>
 
-  <button class="global-tab" onclick="switchGlobalTab('news')">市场资讯</button>
+  <button class="global-tab" onclick="switchGlobalTab('news',event)">市场资讯</button>
 
 </div>
 
@@ -585,7 +569,7 @@ header .actions{display:flex;gap:8px;align-items:center}
 
 <script>
 
-const API = "http://127.0.0.1:5000/api";
+const API = window.location.origin + "/api";
 
 let chartInstance = null;
 
@@ -651,13 +635,10 @@ function doSearch(){
 
     data.forEach(f=>{
 
-      h+=`<div class="modal-result" onclick="addFund('${f["取消取消"]}','${f["取消取消"]}','${f["取消取消"]||""}')">
-
-        <span>${f["取消取消"]} <span style="color:#8b949e;font-size:10px">${f["取消取消"]}</span></span>
-
-        <span style="color:#58a6ff;font-weight:600">+ 添加</span>
-
-      </div>`;
+      h+=`<div class="modal-result" onclick="addFund('${f["code"]}','${f["name"]}','${f["type"]||""}')">
+        <span>${f["name"]} <span style="color:#8b949e;font-size:10px">${f["code"]}</span></span>
+        <span style="color:#58a6ff;font-weight:600">+ ??</span>
+      </div>`;;
 
     });
 
@@ -697,7 +678,7 @@ async function removeCurrentFund(){
 
   if(!currentCode)return;
 
-  if(!confirm("基金智能分析助手取消取消"))return;
+  if(!confirm("??????????"))return;
 
   const r=await fetch(API+"/portfolio/remove",{
 
@@ -735,17 +716,13 @@ async function loadMarketData(){
 
     const d=await r.json();
 
-    if(Array.isArray(d) && d.length > 0){
+    if(d && d.indices){
 
-    document.getElementById("marketScore").textContent=s.score||"--";
+    document.getElementById("marketIndices").textContent=d.indices.slice(0,6).map(i=>i.name+" "+(i.change_pct>=0?"+":"")+i.change_pct.toFixed(1)+"%").join(" | ");
 
-    document.getElementById("marketScore").style.color=s.score>=70?"#3fb950":s.score>=50?"#d29922":"#f85149";
+    if(d.update_time)document.getElementById("marketUpdateTime").textContent=d.update_time;
 
-    document.getElementById("marketLabel").textContent=s.label||"";
-
-    const idx=s.indices||[];
-
-    document.getElementById("marketIndices").textContent=idx.slice(0,6).map(i=>i.name+" "+(i.change_pct>=0?"+" : "")+i.change_pct.toFixed(1)+"%").join(" | ");
+    }
 
   }catch(e){}
 
@@ -803,13 +780,13 @@ async function loadBacktestForDetail(code){
 
 
 
-async function switchGlobalTab(name){
+async function switchGlobalTab(name,evt){
 
   document.querySelectorAll(".global-tab").forEach(t=>t.classList.remove("active"));
 
   document.querySelectorAll(".global-panel").forEach(p=>p.classList.remove("active"));
 
-  event.target.classList.add("active");
+  (evt||event).target.classList.add("active");
 
   document.getElementById("panel-"+name).classList.add("active");
 
